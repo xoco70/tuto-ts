@@ -7,6 +7,8 @@ level: Débutant
 summary: Penser en composants, JSX, props et children, rendu conditionnel, listes et clés, composition.
 ---
 
+Ce chapitre pose les fondations de React : comment on découpe une interface en **composants**, comment on écrit leur rendu en **JSX**, comment les données circulent via les **props**, et comment afficher des éléments sous condition ou en liste. Tout le reste du parcours (état, effets, performance) repose sur ce modèle mental : si tu le maîtrises, la plupart des « bugs bizarres » de React deviennent prévisibles.
+
 ## Le modèle mental
 
 React est une librairie pour construire des interfaces à partir de **composants** : des fonctions qui reçoivent des **props** et retournent une description de l'UI (du JSX).
@@ -14,6 +16,14 @@ React est une librairie pour construire des interfaces à partir de **composants
 > **UI = f(état)**. On ne manipule pas le DOM : on décrit ce qu'on veut afficher pour un état donné, et React se charge de mettre le DOM à jour (réconciliation).
 
 Pour un dev backend : un composant ressemble à une fonction pure de *templating*, qui est **ré-exécutée** à chaque changement d'état.
+
+Concrètement, un cycle de mise à jour se déroule en trois temps :
+
+1. **Déclenchement** : un état change (`setX`), ou le composant est affiché pour la première fois.
+2. **Rendu** : React appelle ta fonction composant (et celles de ses enfants) pour obtenir le nouveau JSX. C'est juste un appel de fonction, rien n'est encore visible.
+3. **Commit** : React compare le nouveau résultat au précédent (*réconciliation*) et n'applique au DOM que les différences.
+
+Conséquence importante : « rendre » ne veut pas dire « toucher le DOM ». Un composant peut être rendu souvent sans coût visible, à condition que son rendu soit **rapide et sans effet de bord**.
 
 ## JSX
 
@@ -31,10 +41,25 @@ function Carte({ titre, prix }: { titre: string; prix: number }) {
 }
 ```
 
+Lecture de l'exemple :
+
+- `const enPromo = ...` : on peut écrire du JavaScript normal avant le `return`. Calculer les valeurs dérivées ici est la façon idiomatique de préparer l'affichage.
+- `className` et `htmlFor` : JSX suit les **noms des propriétés DOM**, pas ceux des attributs HTML (`class` et `for` sont des mots réservés en JS). Même logique pour `tabIndex`, et le **camelCase** pour les événements (`onClick`, `onChange`).
+- `{titre}` : les accolades ouvrent une **expression JavaScript** (variable, appel, ternaire…), pas une instruction (`if`, `for` sont interdits à l'intérieur).
+- `style={{ ... }}` : la première paire d'accolades ouvre l'expression, la seconde est un **objet littéral**. Les clés sont en camelCase (`fontSize`, pas `font-size`) et un nombre est interprété en pixels pour la plupart des propriétés (`marginTop: 8` → `8px`).
+
+Règles à connaître :
+
 - JSX est compilé en appels `jsx('div', props, ...)` : c'est du **JavaScript**, pas du HTML.
-- Un composant retourne **un seul** élément racine → ou un **Fragment** `<>...</>`.
-- Les noms de composants commencent par une **majuscule** (`<Carte />`) ; en minuscule, React crée une balise HTML.
-- Le contenu entre `{}` est **échappé** : pas d'injection XSS, sauf avec `dangerouslySetInnerHTML`.
+- Un composant retourne **un seul** élément racine → ou un **Fragment** `<>...</>`, qui ne produit aucun nœud DOM. Dans une liste, on utilise la forme longue `<Fragment key={id}>` car la forme courte n'accepte pas de clé.
+- Les noms de composants commencent par une **majuscule** (`<Carte />`) ; en minuscule, React crée une balise HTML. `<carte />` est compilé en `jsx('carte')` (une chaîne), `<Carte />` en `jsx(Carte)` (la fonction).
+- Le contenu entre `{}` est **échappé** : pas d'injection XSS, sauf avec `dangerouslySetInnerHTML`. Les autres portes d'entrée restent les URL construites depuis l'utilisateur (`href="javascript:..."`) et les manipulations directes du DOM.
+
+```tsx
+const commentaire = '<script>alert(1)</script>';
+<p>{commentaire}</p>          // ✅ affiché littéralement, rien ne s'exécute
+<p dangerouslySetInnerHTML={{ __html: commentaire }} />   // ❌ à éviter sans assainissement
+```
 
 ## Props et children
 
@@ -49,7 +74,50 @@ function Panneau({ titre, children }: { titre: string; children: React.ReactNode
 </Panneau>
 ```
 
-Les props sont **en lecture seule** : un composant ne modifie jamais ses props. Les données descendent (parent → enfant), les événements remontent via des callbacks (`onChange`, `onSubmit`).
+Les props sont l'équivalent des **paramètres** d'une fonction. On les déstructure directement dans la signature, ce qui rend visibles les entrées du composant. `children` est une prop spéciale : elle contient **tout ce qui est imbriqué** entre les balises ouvrante et fermante (ici `<Avatar />` et le `<p>`). Son type le plus général est `React.ReactNode`.
+
+Les props sont **en lecture seule** : un composant ne modifie jamais ses props. Les données descendent (parent → enfant), les événements remontent via des callbacks (`onChange`, `onSubmit`). Si un enfant veut « changer » une valeur, il demande au parent de le faire :
+
+```tsx
+function Compteur({ valeur, onIncrement }: { valeur: number; onIncrement: () => void }) {
+  return <button onClick={onIncrement}>{valeur}</button>;   // l'enfant ne touche pas à valeur
+}
+```
+
+### Valeurs par défaut
+
+```tsx
+function Avatar({ taille = 100 }: { taille?: number }) {
+  return <img width={taille} height={taille} />;
+}
+<Avatar />               // taille = 100
+<Avatar taille={0} />    // taille = 0 (la valeur fournie est gardée)
+```
+
+Comme pour toute déstructuration JavaScript, la valeur par défaut ne s'applique que si la prop est **absente ou `undefined`** : ni `null` ni `0` ne la déclenchent.
+
+## Événements
+
+```tsx
+<button onClick={() => supprimer(id)}>Supprimer</button>   // ✅ une fonction
+<button onClick={supprimer(id)}>Supprimer</button>         // ❌ appelé pendant le rendu
+```
+
+`onClick` attend une **fonction** que React appellera au clic. Écrire `supprimer(id)` passe le **résultat** de l'appel, exécuté à chaque rendu (et en boucle infinie si la fonction modifie l'état). Sans argument, on peut passer la référence directement : `onClick={supprimer}`.
+
+Pour un formulaire, le comportement natif du navigateur est de recharger la page en naviguant vers l'`action` : on l'annule avec `e.preventDefault()` (`e.stopPropagation()` sert à autre chose : empêcher l'événement de remonter aux parents).
+
+```tsx
+function Recherche() {
+  function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();          // pas de rechargement
+    // ... envoyer la recherche
+  }
+  return <form onSubmit={handleSubmit}>...</form>;
+}
+```
+
+Avec les **Actions** de React 19 (`<form action={fn}>`), React gère lui-même l'annulation de la soumission native.
 
 ## Rendu conditionnel
 
@@ -60,7 +128,18 @@ Les props sont **en lecture seule** : un composant ne modifie jamais ses props. 
 {count && <Badge n={count} />}         // ❌ affiche « 0 » quand count vaut 0
 ```
 
-`false`, `null`, `undefined` et `true` ne s'affichent pas ; **`0` et `''` s'affichent** (`''` est invisible, mais `0` non).
+`false`, `null`, `undefined` et `true` ne s'affichent pas ; **`0` et `''` s'affichent** (`''` est invisible, mais `0` non). `NaN` s'affiche aussi. Le piège du `&&` vient de là : `0 && <Badge />` vaut `0`, que React affiche. La parade est de toujours mettre un **booléen** à gauche du `&&` (`count > 0`, `!!count`) ou d'utiliser un ternaire.
+
+Pour qu'un composant n'affiche **rien**, il retourne `null` :
+
+```tsx
+function Bandeau({ message }: { message?: string }) {
+  if (!message) return null;      // early return idiomatique
+  return <div className="bandeau">{message}</div>;
+}
+```
+
+Attention : retourner `null` ne démonte pas le composant, ses hooks continuent de s'exécuter. Si tu veux qu'il n'existe pas du tout, c'est au **parent** de ne pas le rendre.
 
 ## Listes et clés
 
@@ -70,18 +149,88 @@ Les props sont **en lecture seule** : un composant ne modifie jamais ses props. 
 </ul>
 ```
 
-La `key` permet à React d'**identifier** chaque élément entre deux rendus :
-- elle doit être **stable** et **unique parmi les frères** (un id métier) ;
+On transforme un tableau de données en tableau d'éléments avec `map` (et `filter` avant si besoin). La `key` permet à React d'**identifier** chaque élément entre deux rendus :
+- elle doit être **stable** et **unique parmi les frères** (un id métier) ; deux listes différentes peuvent réutiliser les mêmes clés, elle n'a pas besoin d'être unique dans toute l'application ;
 - l'**index** pose problème si la liste peut être réordonnée, filtrée ou recevoir des insertions : l'état (input, focus) reste attaché à la mauvaise ligne ;
 - changer la `key` d'un composant le **démonte et remonte** (état réinitialisé) — astuce utile pour réinitialiser un formulaire.
+
+Pourquoi l'index trompe React : React associe l'état interne d'un composant à sa **clé**. Si tu insères un élément en tête, l'ancien élément d'index 0 devient l'index 1, mais React voit toujours une clé `0` au même endroit et lui laisse l'état de l'ancienne ligne (case cochée, texte saisi).
+
+```tsx
+{todos.map((t, i) => <TodoItem key={i} todo={t} />)}     // ❌ si la liste bouge
+{todos.map((t) => <TodoItem key={t.id} todo={t} />)}     // ✅
+<Formulaire key={userId} user={user} />                  // ✅ état remis à zéro à chaque changement d'utilisateur
+```
+
+Les clés ne doivent pas non plus être générées pendant le rendu (`key={Math.random()}`) : elles changeraient à chaque rendu, et tout serait recréé.
 
 ## Composition plutôt qu'héritage
 
 React n'utilise pas l'héritage de composants. On compose : `children`, props de rendu (`renderItem`), composants qui en enveloppent d'autres. Un composant = une responsabilité.
 
+```tsx
+function Liste<T>({ items, renderItem }: { items: T[]; renderItem: (item: T) => React.ReactNode }) {
+  return <ul>{items.map((item, i) => <li key={i}>{renderItem(item)}</li>)}</ul>;
+}
+
+<Liste items={users} renderItem={(u) => <strong>{u.nom}</strong>} />
+```
+
+`Liste` gère la structure, l'appelant décide du rendu de chaque élément : pas besoin d'une classe `ListeBase` à spécialiser, ni d'un `switch` sur un « type » passé en prop. (L'index en clé est acceptable ici uniquement si la liste n'est jamais réordonnée ; sinon, ajoute une prop `getKey`.)
+
+### Ne déclare jamais un composant dans un autre
+
+```tsx
+function Formulaire() {
+  const [texte, setTexte] = useState('');
+  function Champ() {                                   // ❌ nouvelle fonction à chaque rendu
+    return <input value={texte} onChange={(e) => setTexte(e.target.value)} />;
+  }
+  return <Champ />;
+}
+```
+
+À chaque rendu de `Formulaire`, `Champ` est une **nouvelle fonction**, donc pour React un **nouveau type de composant** : il démonte l'ancien `<input>` et en monte un neuf. Résultat : le focus est perdu à chaque frappe. Les composants se déclarent toujours **au niveau du module** et reçoivent ce dont ils ont besoin en props.
+
 ## Pureté
 
 Un composant doit être **pur** pendant le rendu : mêmes props/état → même JSX, sans effet de bord (pas d'appel réseau, pas de mutation d'une variable externe). Les effets vont dans des **gestionnaires d'événements** ou, en dernier recours, dans `useEffect`.
+
+```tsx
+let compteur = 0;
+function Article({ titre }: { titre: string }) {
+  compteur++;                         // ❌ mutation d'une variable externe pendant le rendu
+  return <h2>#{compteur} {titre}</h2>;
+}
+```
+
+Pourquoi c'est grave : React se réserve le droit de rendre un composant **plusieurs fois**, dans n'importe quel ordre, voire d'abandonner un rendu (rendu concurrent). Le résultat ici dépend du nombre de rendus, donc il est imprévisible. Créer et modifier des variables **locales** au rendu reste parfaitement autorisé.
+
+Une action déclenchée par l'utilisateur (clic sur « Enregistrer ») va dans le **gestionnaire d'événement**, pas dans un effet qui surveillerait un booléen `clicked` : ce détour ajoute un rendu inutile et des bugs. Les effets servent à **synchroniser** avec un système externe (chapitre 3).
+
+### StrictMode
+
+```tsx
+createRoot(document.getElementById('root')!).render(
+  <StrictMode>
+    <App />
+  </StrictMode>,
+);
+```
+
+En **développement**, `<StrictMode>` rend certains composants deux fois et monte/démonte/remonte les effets pour révéler les impuretés et les nettoyages manquants. Avec l'exemple `compteur++` ci-dessus, le bug saute aux yeux. En production, `StrictMode` n'a **aucun effet** (et n'a rien à voir avec le mode `strict` de TypeScript).
+
+## À retenir
+
+- Un composant est une **fonction pure** des props et de l'état ; React se charge du DOM.
+- JSX = JavaScript : `className`, `htmlFor`, `onClick` en camelCase, `style` reçoit un objet.
+- Majuscule pour les composants, minuscule pour les balises HTML ; un seul élément racine ou un Fragment.
+- Props en **lecture seule** : les données descendent, les événements remontent par callbacks.
+- `onClick={fn}` ou `onClick={() => fn(id)}`, jamais `onClick={fn(id)}`.
+- Toujours un booléen à gauche du `&&` : `0` s'affiche. `null` pour ne rien afficher.
+- `key` stable et unique parmi les frères ; changer la clé réinitialise l'état.
+- On compose (`children`, `renderItem`), on n'hérite pas ; on ne déclare jamais un composant dans un autre.
+- `StrictMode` double rendus et effets **en dev** pour révéler les impuretés.
 
 ## S'entraîner
 
